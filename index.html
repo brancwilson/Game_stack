@@ -44,19 +44,31 @@ summary{cursor:pointer;font-weight:700;margin-bottom:12px}
   <p id="msg" role="status"></p>
 
   <div id="app" hidden>
+  <div id="shared" hidden>
+    <h2 id="sharedName"></h2>
+    <p><a href="#" id="back">Back to my games</a></p>
+  </div>
+  <form class="bar own" id="newList">
+    <select id="list" aria-label="Show list"></select>
+    <button type="button" id="share">Copy share link</button>
+    <button type="button" id="dropList">Delete list</button>
+    <input name="name" placeholder="New list name" aria-label="New list name" required>
+    <button>Create list</button>
+  </form>
   <div class="bar">
     <button id="logout">Log out</button>
     <input id="search" type="search" placeholder="Search games" aria-label="Search games">
   </div>
-  <div class="bar" id="filters"></div>
+  <div class="bar own" id="filters"></div>
   <div id="shelf"></div>
 
-  <details>
+  <details class="own">
     <summary>Add a game</summary>
     <form class="bar" id="add">
       <input name="title" placeholder="Name" aria-label="Name" required>
       <input name="url" type="url" placeholder="https://..." aria-label="Link" pattern="https?://.+" required>
       <input name="category" placeholder="Category" aria-label="Category" required>
+      <select name="list_id" id="addList" aria-label="Add to list"></select>
       <button class="primary">Add game</button>
     </form>
   </details>
@@ -69,7 +81,7 @@ summary{cursor:pointer;font-weight:700;margin-bottom:12px}
 // Use the publishable (anon) key, NEVER the secret or service_role key.
 const URL_ = "https://gsvhauippjgipktxkwib.supabase.co";
 const KEY = "sb_publishable_7yeeZUIrZBGMzYudqhAsDQ_i1f1kQdy";
-let db, games = [];
+let db, games = [], lists = [], shared = null, current = "";
 let filter = "All";
 const $ = id => document.getElementById(id);
 
@@ -77,7 +89,22 @@ function el(tag, text, props = {}) {
   return Object.assign(document.createElement(tag), {textContent: text}, props);
 }
 
+const sharedId = () => location.hash.startsWith("#list=") ? location.hash.slice(6) : "";
+
+function options(select, first, value) {
+  select.replaceChildren(el("option", first, {value:""}), ...lists.map(l => el("option", l.name, {value:l.id})));
+  select.value = value ?? "";
+}
+
 function render() {
+  const viewing = !!sharedId();
+  options($("list"), "All my games", current);
+  options($("addList"), "No list", current);
+  $("share").hidden = $("dropList").hidden = !current;
+  $("shared").hidden = !viewing;
+  document.querySelectorAll(".own").forEach(n => n.hidden = viewing);
+  $("sharedName").textContent = shared ? shared.name : "";
+
   const names = ["All", "Favorites", ...new Set(games.map(g => g.category))];
   if (!names.includes(filter)) filter = "All";
   $("filters").replaceChildren(...names.map(n => {
@@ -87,9 +114,11 @@ function render() {
   }));
 
   const query = $("search").value.toLowerCase();
-  const shown = games.filter(g =>
+  const source = viewing ? (shared ? shared.games : []) : games;
+  const shown = source.filter(g =>
     g.title.toLowerCase().includes(query) &&
-    (filter === "All" || (filter === "Favorites" ? g.fav : g.category === filter)));
+    (viewing || !current || String(g.list_id) === current) &&
+    (viewing || filter === "All" || (filter === "Favorites" ? g.fav : g.category === filter)));
 
   $("shelf").replaceChildren(...shown.map(g => {
     const card = el("article", "");
@@ -99,7 +128,16 @@ function render() {
       el("button", g.fav ? "★" : "☆", {ariaLabel:(g.fav ? "Unfavorite " : "Favorite ") + g.title, onclick:() => save(db.from("games").update({fav:!g.fav}).eq("id", g.id))}),
       el("button", "Remove", {onclick:() => save(db.from("games").delete().eq("id", g.id))})
     );
-    card.append(el("h2", g.title), el("span", g.category), row);
+    card.append(el("h2", g.title), el("span", g.category));
+    if (!viewing) {
+      const move = el("select", "", {ariaLabel:"List for " + g.title});
+      options(move, "No list", g.list_id);
+      move.onchange = () => save(db.from("games").update({list_id:move.value || null}).eq("id", g.id));
+      card.append(move);
+    } else {
+      row.replaceChildren(row.firstChild);
+    }
+    card.append(row);
     return card;
   }));
   if (!shown.length) $("shelf").append(el("p", "No games here yet. Try another search or add one below."));
@@ -109,9 +147,23 @@ $("search").oninput = render;
 const say = text => $("msg").textContent = text;
 
 async function load() {
-  const {data, error} = await db.from("games").select().order("title");
-  if (error) return say(error.message);
-  games = data;
+  const id = sharedId();
+  if (id) {
+    shared = null;
+    render();
+    const {data, error} = await db.rpc("shared_list", {share:id});
+    if (error || !data.length) return say("That shared list could not be found.");
+    shared = {name:data[0].list_name, games:data.filter(g => g.title)};
+  } else {
+    const [g, l] = await Promise.all([
+      db.from("games").select().order("title"),
+      db.from("lists").select().order("name")
+    ]);
+    if (g.error || l.error) return say((g.error || l.error).message);
+    games = g.data;
+    lists = l.data;
+  }
+  say("");
   render();
 }
 async function save(request) {
@@ -123,7 +175,9 @@ async function save(request) {
 $("add").onsubmit = async e => {
   e.preventDefault();
   filter = "All";
-  await save(db.from("games").insert(Object.fromEntries(new FormData(e.target))));
+  const game = Object.fromEntries(new FormData(e.target));
+  game.list_id ||= null;
+  await save(db.from("games").insert(game));
   if (!$("msg").textContent) e.target.reset();
 };
 
@@ -137,11 +191,32 @@ if (!window.supabase || KEY.startsWith("PASTE")) {
     say(error ? error.message : "");
     if (!error) e.target.reset();
   };
+  $("list").onchange = () => { current = $("list").value; filter = "All"; render(); };
+  $("newList").onsubmit = async e => {
+    e.preventDefault();
+    const {data, error} = await db.from("lists").insert(Object.fromEntries(new FormData(e.target))).select().single();
+    if (error) return say(error.message);
+    e.target.reset();
+    current = String(data.id);
+    await load();
+  };
+  $("dropList").onclick = () => {
+    if (!confirm("Delete this list? The games stay in All my games, and its share link stops working.")) return;
+    const id = current;
+    current = "";
+    save(db.from("lists").delete().eq("id", id));
+  };
+  $("share").onclick = async () => {
+    const link = location.href.split("#")[0] + "#list=" + lists.find(l => String(l.id) === current).share_id;
+    try { await navigator.clipboard.writeText(link); say("Link copied."); }
+    catch { say(link); }
+  };
+  window.onhashchange = () => { say(""); if (!$("app").hidden) load(); };
   $("logout").onclick = () => db.auth.signOut();
   db.auth.onAuthStateChange((event, session) => {
     $("login").hidden = !!session;
     $("app").hidden = !session;
-    games = [];
+    games = []; lists = []; shared = null; current = "";
     render();
     if (session) setTimeout(load);
   });
