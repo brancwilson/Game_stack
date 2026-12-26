@@ -25,6 +25,8 @@ button{cursor:pointer}
 article{background:var(--card);border-radius:12px;border-bottom:6px solid var(--accent);padding:16px;display:flex;flex-direction:column;gap:12px}
 article h2{margin:0;font-size:1.4rem}
 article span{color:var(--soft)}
+article details{margin:0}
+article label{display:block}
 article div{display:flex;gap:8px;margin-top:auto}
 article a{flex:1;text-align:center;text-decoration:none;border-radius:8px;padding:10px}
 details{margin-top:32px}
@@ -81,7 +83,7 @@ summary{cursor:pointer;font-weight:700;margin-bottom:12px}
 // Use the publishable (anon) key, NEVER the secret or service_role key.
 const URL_ = "https://gsvhauippjgipktxkwib.supabase.co";
 const KEY = "sb_publishable_7yeeZUIrZBGMzYudqhAsDQ_i1f1kQdy";
-let db, games = [], lists = [], shared = null, current = "";
+let db, games = [], lists = [], shared = null, current = "", openCard = null;
 let filter = "All";
 const $ = id => document.getElementById(id);
 
@@ -117,7 +119,7 @@ function render() {
   const source = viewing ? (shared ? shared.games : []) : games;
   const shown = source.filter(g =>
     g.title.toLowerCase().includes(query) &&
-    (viewing || !current || String(g.list_id) === current) &&
+    (viewing || !current || g.list_games.some(x => String(x.list_id) === current)) &&
     (viewing || filter === "All" || (filter === "Favorites" ? g.fav : g.category === filter)));
 
   $("shelf").replaceChildren(...shown.map(g => {
@@ -130,10 +132,20 @@ function render() {
     );
     card.append(el("h2", g.title), el("span", g.category));
     if (!viewing) {
-      const move = el("select", "", {ariaLabel:"List for " + g.title});
-      options(move, "No list", g.list_id);
-      move.onchange = () => save(db.from("games").update({list_id:move.value || null}).eq("id", g.id));
-      card.append(move);
+      const picker = el("details", "", {open: openCard === g.id});
+      picker.ontoggle = () => { if (picker.open) openCard = g.id; else if (openCard === g.id) openCard = null; };
+      picker.append(el("summary", "Lists (" + g.list_games.length + ")"));
+      if (!lists.length) picker.append(el("span", "Create a list first."));
+      for (const l of lists) {
+        const label = el("label", "");
+        const box = el("input", "", {type:"checkbox", checked: g.list_games.some(x => x.list_id === l.id)});
+        box.onchange = () => save(box.checked
+          ? db.from("list_games").insert({list_id:l.id, game_id:g.id})
+          : db.from("list_games").delete().match({list_id:l.id, game_id:g.id}));
+        label.append(box, " " + l.name);
+        picker.append(label);
+      }
+      card.append(picker);
     } else {
       row.replaceChildren(row.firstChild);
     }
@@ -156,7 +168,7 @@ async function load() {
     shared = {name:data[0].list_name, games:data.filter(g => g.title)};
   } else {
     const [g, l] = await Promise.all([
-      db.from("games").select().order("title"),
+      db.from("games").select("*, list_games(list_id)").order("title"),
       db.from("lists").select().order("name")
     ]);
     if (g.error || l.error) return say((g.error || l.error).message);
@@ -175,10 +187,13 @@ async function save(request) {
 $("add").onsubmit = async e => {
   e.preventDefault();
   filter = "All";
-  const game = Object.fromEntries(new FormData(e.target));
-  game.list_id ||= null;
-  await save(db.from("games").insert(game));
-  if (!$("msg").textContent) e.target.reset();
+  const {list_id, ...game} = Object.fromEntries(new FormData(e.target));
+  const {data, error} = await db.from("games").insert(game).select().single();
+  if (error) return say(error.message);
+  const form = e.target;
+  form.reset();
+  if (list_id) await save(db.from("list_games").insert({list_id, game_id:data.id}));
+  else await load();
 };
 
 if (!window.supabase || KEY.startsWith("PASTE")) {
