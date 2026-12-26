@@ -98,7 +98,7 @@ function options(select, first, value) {
 
 function render() {
   const viewing = !!sharedId();
-  options($("list"), "All my games", current);
+  options($("list"), "ALL GAMES", current);
   options($("addList"), "No list", current);
   $("share").hidden = $("dropList").hidden = !current;
   $("shared").hidden = !viewing;
@@ -201,7 +201,7 @@ if (!window.supabase || KEY.startsWith("PASTE")) {
     await load();
   };
   $("dropList").onclick = () => {
-    if (!confirm("Delete this list? The games stay in All my games, and its share link stops working.")) return;
+    if (!confirm("Delete this list? The games stay in ALL GAMES, and its share link stops working.")) return;
     const id = current;
     current = "";
     save(db.from("lists").delete().eq("id", id));
