@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Game Shelf</title>
-<link rel="icon" type="image/png" href="gamestack_icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
 <style>
 /* Change these colors to restyle the whole page */
@@ -32,12 +31,15 @@ article div{display:flex;gap:8px;margin-top:auto}
 article a{flex:1;text-align:center;text-decoration:none;border-radius:8px;padding:10px}
 details{margin-top:32px}
 summary{cursor:pointer;font-weight:700;margin-bottom:12px}
+#menu{position:absolute;top:16px;right:16px;margin:0;z-index:1}
+#menu summary{list-style:none;margin:0;font-size:1.5rem;line-height:1;padding:8px 12px;background:var(--card);border:2px solid var(--line);border-radius:8px}
+#menu summary::-webkit-details-marker{display:none}
+#menu nav{position:absolute;right:0;margin-top:8px;padding:8px;background:var(--card);border:2px solid var(--line);border-radius:8px;white-space:nowrap}
 </style>
 </head>
 <body>
 <main>
   <h1>Game Shelf</h1>
-  <link rel="icon" type="image/png" href="gamestack_icon.png">
   <p>Your favorite online games, one click away.</p>
 
   <form class="bar" id="login">
@@ -48,6 +50,10 @@ summary{cursor:pointer;font-weight:700;margin-bottom:12px}
   <p id="msg" role="status"></p>
 
   <div id="app" hidden>
+  <details id="menu">
+    <summary aria-label="Menu">☰</summary>
+    <nav><button id="logout">Log out</button></nav>
+  </details>
   <div id="shared" hidden>
     <h2 id="sharedName"></h2>
     <p><a href="#" id="back">Back to my games</a></p>
@@ -60,7 +66,6 @@ summary{cursor:pointer;font-weight:700;margin-bottom:12px}
     <button>Create list</button>
   </form>
   <div class="bar">
-    <button id="logout">Log out</button>
     <input id="search" type="search" placeholder="Search games" aria-label="Search games">
   </div>
   <div class="bar own" id="filters"></div>
@@ -102,7 +107,7 @@ function options(select, first, value) {
 
 function render() {
   const viewing = !!sharedId();
-  options($("list"), "ALL GAMES", current);
+  options($("list"), "All my games", current);
   options($("addList"), "No list", current);
   $("share").hidden = $("dropList").hidden = !current;
   $("shared").hidden = !viewing;
@@ -218,7 +223,7 @@ if (!window.supabase || KEY.startsWith("PASTE")) {
     await load();
   };
   $("dropList").onclick = () => {
-    if (!confirm("Delete this list? The games stay in ALL GAMES, and its share link stops working.")) return;
+    if (!confirm("Delete this list? The games stay in All my games, and its share link stops working.")) return;
     const id = current;
     current = "";
     save(db.from("lists").delete().eq("id", id));
@@ -229,7 +234,9 @@ if (!window.supabase || KEY.startsWith("PASTE")) {
     catch { say(link); }
   };
   window.onhashchange = () => { say(""); if (!$("app").hidden) load(); };
-  $("logout").onclick = () => db.auth.signOut();
+  $("logout").onclick = () => { $("menu").open = false; db.auth.signOut(); };
+  document.addEventListener("click", e => { if (!$("menu").contains(e.target)) $("menu").open = false; });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") $("menu").open = false; });
   db.auth.onAuthStateChange((event, session) => {
     $("login").hidden = !!session;
     $("app").hidden = !session;
